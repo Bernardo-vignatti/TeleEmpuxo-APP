@@ -57,6 +57,14 @@ BURN_END_DELAY  = 1.5
 MAX_FORCE       = 120.0
 GRAPH_POINTS    = 500
 
+# Dead-band aplicado no app, ADICIONAL ao NOISE_FLOOR (0.25 N) já aplicado no
+# firmware. É intencional ter as duas camadas (o firmware zera ruído bruto
+# antes de enviar; o app zera resíduo após a compensação de drift), mas por
+# terem a mesma finalidade, mantenha os dois valores em mente ao ajustar
+# sensibilidade — se o motor for muito fraco, a força pode ser zerada duas
+# vezes antes de aparecer na tela.
+FORCE_DEADBAND_N = 0.15
+
 # ── Compensação de drift / creep ─────────────────────────────────
 # O sistema aprende o drift em IDLE via regressão linear e aplica
 # um offset de correção em software. A tara física (hard) só dispara
@@ -66,7 +74,12 @@ DRIFT_WINDOW_S       = 50.0   # janela de amostras IDLE para regressão (s)
 DRIFT_MIN_SAMPLES    = 15     # mínimo de amostras para estimar tendência
 DRIFT_APPLY_THRESH_N = 0.20   # offset mínimo para valer a pena aplicar (N)
 DRIFT_RATE_WARN_NS   = 0.05   # taxa de drift que gera aviso no log (N/s)
-DRIFT_HARD_TARE_N    = -0.5    # offset acumulado para forçar tara física
+DRIFT_HARD_TARE_N    = 0.5    # offset acumulado para forçar tara física
+                               # ⚠ CORRIGIDO: estava -0.5. Como a comparação é
+                               # `abs(offset) >= DRIFT_HARD_TARE_N`, um limite
+                               # negativo é sempre verdadeiro (abs() nunca é
+                               # negativo), o que disparava tara física e
+                               # resetava o modelo de drift a cada ~1s.
 
 # Paleta de cores
 C_BG     = "#0a0a10"
@@ -267,6 +280,15 @@ esp_cooldown_until: float = 0.0
 shutdown_event: Optional[asyncio.Event] = None
 _start_time: float      = time.time()
 
+# Última leitura CRUA (pré-compensação de drift) recebida do ESP32, atualizada
+# em TODA mensagem de dados, independentemente do estado da sessão (IDLE,
+# RUNNING ou COMPLETE). Existe separada de `session.last_force` porque este
+# último só é atualizado dentro do bloco RUNNING (necessário para o cálculo
+# de impulso) — usar `session.last_force` no monitor de drift fazia a
+# regressão ler um valor congelado durante o IDLE, quando o drift deveria
+# estar sendo medido ao vivo.
+_last_raw_esp_reading: float = 0.0
+
 ESP_HEARTBEAT_TIMEOUT = 5.0
 
 # Fila de eventos para a GUI (thread-safe)
@@ -388,7 +410,7 @@ async def send_esp_led(state: str):
         log.warning(f"[LED→ESP] Falha: {e}")
 
 async def handle_esp32(websocket):
-    global esp_connected, esp_last_seen, esp_websocket
+    global esp_connected, esp_last_seen, esp_websocket, _last_raw_esp_reading
     log.info(f"[ESP32] Conectado: {websocket.remote_address}")
     esp_connected  = True
     esp_websocket  = websocket
@@ -410,6 +432,15 @@ async def handle_esp32(websocket):
                 continue
             if "hello" in d or "ping" in d:
                 continue
+            if "calib_result" in d:
+                # Resposta da calibração assistida (tara/captura) — repassa
+                # para a GUI e para clientes conectados, não é uma amostra
+                # de força então não passa pelo pipeline normal de dados.
+                msg = {"type": "calib_result", **d}
+                await broadcast(msg)
+                if gui_queue:
+                    await gui_queue.put(msg)
+                continue
             if "f" not in d:
                 continue
             try:
@@ -419,9 +450,14 @@ async def handle_esp32(websocket):
             except (ValueError, TypeError):
                 continue
 
+            # Guarda a leitura crua (pré-compensação) para o monitor de drift,
+            # independentemente do estado da sessão — ver comentário na
+            # declaração de `_last_raw_esp_reading`.
+            _last_raw_esp_reading = esp_raw
+
             # Compensação de drift em software (regressão linear, não toca o ESP32)
             force = drift_comp.compensate(esp_raw)
-            if abs(force) < 0.15:
+            if abs(force) < FORCE_DEADBAND_N:
                 force = 0.0
 
             if (session.state == State.IDLE and mission.t0_reached and force >= BURN_THRESHOLD):
@@ -452,9 +488,21 @@ async def handle_esp32(websocket):
             now_epoch = time.time()
             if not session.burning and force >= BURN_THRESHOLD:
                 session.burning       = True
-                session.start_time    = now_epoch
+                # ⚠ CORRIGIDO: só define start_time se ainda não houve queima
+                # nesta sessão. Antes, uma reignição (chuffing, motores de
+                # dois estágios, oscilação passageira abaixo do threshold)
+                # sobrescrevia o instante original de ignição, corrompendo o
+                # `elapsed_s` gravado no CSV e a duração final calculada.
+                # Duração continua definida como "primeiro → último instante
+                # acima do threshold", conforme documentado no README.
+                is_reignition = session.start_time is not None
+                if session.start_time is None:
+                    session.start_time = now_epoch
                 session.burn_end_time = None
-                log.info(f"[QUEIMA] Detectada! F={force:.2f}N")
+                log.info(
+                    "[QUEIMA] Reacendeu após queda momentânea!"
+                    if is_reignition else f"[QUEIMA] Detectada! F={force:.2f}N"
+                )
                 await broadcast({"type": "burn_start", **session.snapshot()})
                 await send_esp_led("burning")
                 if gui_queue:
@@ -704,6 +752,38 @@ async def handle_command(cmd: Dict):
         await broadcast(msg)
         if gui_queue:
             await gui_queue.put(msg)
+    elif action == "calib_tare":
+        if esp_websocket is None:
+            msg = {"type": "calib_result", "calib_result": "error", "reason": "esp_desconectado"}
+            await broadcast(msg)
+            if gui_queue:
+                await gui_queue.put(msg)
+        else:
+            try:
+                await esp_websocket.send(json.dumps({"calib": "tare"}))
+            except Exception as e:
+                log.warning(f"[CALIB] Falha ao enviar tara de calibração: {e}")
+    elif action == "calib_capture":
+        known_g = cmd.get("known_g")
+        try:
+            known_g = float(known_g)
+        except (TypeError, ValueError):
+            known_g = 0.0
+        if esp_websocket is None:
+            msg = {"type": "calib_result", "calib_result": "error", "reason": "esp_desconectado"}
+            await broadcast(msg)
+            if gui_queue:
+                await gui_queue.put(msg)
+        elif known_g <= 0.0:
+            msg = {"type": "calib_result", "calib_result": "error", "reason": "peso_invalido"}
+            await broadcast(msg)
+            if gui_queue:
+                await gui_queue.put(msg)
+        else:
+            try:
+                await esp_websocket.send(json.dumps({"calib": "capture", "known_g": known_g}))
+            except Exception as e:
+                log.warning(f"[CALIB] Falha ao enviar captura de calibração: {e}")
     elif action == "plot":
         if session.samples:
             loop = asyncio.get_running_loop()
@@ -889,7 +969,7 @@ async def drift_monitor():
             continue
 
         now = time.time()
-        raw = session.last_force
+        raw = _last_raw_esp_reading
         drift_comp.add_sample(now, raw)
 
         snap = drift_comp.snapshot()
@@ -939,30 +1019,50 @@ async def resync_led_on_connect():
         await send_esp_led("idle")
 
 # ── HTTP ──────────────────────────────────────────────────────────
+def _safe_join(base: Path, fname: str) -> Optional[Path]:
+    """Junta `fname` a `base` de forma segura contra path traversal.
+
+    ⚠ CORRIGIDO: a checagem antiga só barrava ".." e um "/" inicial.
+    Isso não cobre tudo: em pathlib, `Path(base) / fname` **ignora a
+    base inteira** se `fname` for um path absoluto (ex: "/etc/passwd"
+    em Unix, ou algo como "C:\\Windows\\win.ini" em Windows) — ou seja,
+    dependendo de como o roteador HTTP decodifica a URL, um nome de
+    arquivo absoluto poderia escapar totalmente do diretório pretendido.
+    Aqui resolvemos o path final e confirmamos que ele realmente está
+    dentro de `base` antes de servir qualquer coisa.
+    """
+    if not fname:
+        return None
+    try:
+        base_r = base.resolve()
+        candidate = (base_r / fname).resolve()
+        candidate.relative_to(base_r)
+    except (ValueError, OSError):
+        return None
+    return candidate
+
 async def serve_file(request):
     fname = request.match_info.get("filename", "overlay.html")
-    if ".." in fname or fname.startswith("/"):
-        raise web.HTTPForbidden()
     for base in [Path("."), Path(__file__).parent]:
-        fpath = base / fname
-        if fpath.is_file():
+        fpath = _safe_join(base, fname)
+        if fpath and fpath.is_file():
             return web.FileResponse(fpath)
-    raise web.HTTPNotFound()
+    raise web.HTTPForbidden() if (".." in fname or fname.startswith(("/", "\\"))) else web.HTTPNotFound()
 
 async def serve_plot(request):
     fname = request.match_info["filename"]
-    if ".." in fname:
+    fpath = _safe_join(PLOT_DIR, fname)
+    if fpath is None:
         raise web.HTTPForbidden()
-    fpath = PLOT_DIR / fname
     if fpath.is_file():
         return web.FileResponse(fpath)
     raise web.HTTPNotFound()
 
 async def serve_log(request):
     fname = request.match_info["filename"]
-    if ".." in fname:
+    fpath = _safe_join(LOG_DIR, fname)
+    if fpath is None:
         raise web.HTTPForbidden()
-    fpath = LOG_DIR / fname
     if fpath.is_file():
         return web.FileResponse(fpath, headers={"Content-Disposition": f'attachment; filename="{fname}"'})
     raise web.HTTPNotFound()
@@ -1101,11 +1201,13 @@ class TelemetriaApp(ctk.CTk):
                                        text_color=C_TEXT)
         self.tabview.grid(row=1, column=0, sticky="nsew", padx=(0, 0))
         self.tabview.add("📈  Gráfico")
+        self.tabview.add("⚖  Calibração")
         self.tabview.add("🚀  Missão")
         self.tabview.add("✅  GO/NO-GO")
         self.tabview.add("🎬  Overlay OBS")
 
         self._build_tab_chart()
+        self._build_tab_calib()
         self._build_tab_mission()
         self._build_tab_gonogo()
         self._build_tab_overlay()
@@ -1182,6 +1284,98 @@ class TelemetriaApp(ctk.CTk):
         if data:
             self.ax.axhline(BURN_THRESHOLD, color=C_AMBER, linewidth=0.7, linestyle=":", alpha=0.5)
         self.canvas.draw_idle()
+
+    # ── ABA CALIBRAÇÃO ──────────────────────────────────────────────
+    def _build_tab_calib(self):
+        tab = self.tabview.tab("⚖  Calibração")
+        tab.grid_columnconfigure(0, weight=1)
+        tab.grid_columnconfigure(1, weight=1)
+        tab.grid_rowconfigure(1, weight=1)
+
+        # Coluna esquerda: passo a passo
+        left = ctk.CTkFrame(tab, fg_color=C_PANEL2, corner_radius=8)
+        left.grid(row=0, column=0, rowspan=2, sticky="nsew", padx=(16, 8), pady=16)
+
+        ctk.CTkLabel(left, text="CALIBRAÇÃO ASSISTIDA", font=("Courier", 11, "bold"),
+                     text_color=C_TEXT).pack(pady=(16, 4), padx=16, anchor="w")
+        ctk.CTkLabel(
+            left,
+            text="1. Remova todo peso da célula e clique Tarar.\n"
+                 "2. Coloque um peso conhecido sobre a célula.\n"
+                 "3. Informe o peso (gramas) e clique Capturar.\n"
+                 "O ESP32 calcula e salva o fator automaticamente.",
+            font=("Courier", 10), text_color=C_DIM, justify="left"
+        ).pack(padx=16, pady=(0, 12), anchor="w")
+
+        ctk.CTkButton(left, text="① Tarar (sem peso)", font=("Courier", 11, "bold"),
+                      fg_color="transparent", border_color=C_AMBER, border_width=1,
+                      text_color=C_AMBER, hover_color=_dim(C_AMBER, 0.25),
+                      command=self._calib_tare).pack(fill="x", padx=16, pady=(4, 8))
+
+        weight_row = ctk.CTkFrame(left, fg_color="transparent")
+        weight_row.pack(fill="x", padx=16, pady=(4, 4))
+        ctk.CTkLabel(weight_row, text="Peso conhecido (g):", font=("Courier", 10),
+                     text_color=C_DIM).pack(side="left")
+        self.calib_weight_input = ctk.CTkEntry(weight_row, width=90, font=("Courier", 13),
+                                                fg_color=C_PANEL, border_color=C_BORDER)
+        self.calib_weight_input.insert(0, "500")
+        self.calib_weight_input.pack(side="left", padx=8)
+
+        ctk.CTkButton(left, text="② Capturar (com peso)", font=("Courier", 11, "bold"),
+                      fg_color="transparent", border_color=C_CYAN, border_width=1,
+                      text_color=C_CYAN, hover_color=_dim(C_CYAN, 0.25),
+                      command=self._calib_capture).pack(fill="x", padx=16, pady=(8, 16))
+
+        # Coluna direita: resultado + log
+        right = ctk.CTkFrame(tab, fg_color=C_PANEL2, corner_radius=8)
+        right.grid(row=0, column=1, sticky="nsew", padx=(8, 16), pady=(16, 8))
+
+        ctk.CTkLabel(right, text="ÚLTIMO RESULTADO", font=("Courier", 9),
+                     text_color=C_DIM).pack(anchor="w", padx=16, pady=(14, 6))
+        self.calib_factor_lbl = ctk.CTkLabel(right, text="Fator: —", font=("Courier", 13, "bold"),
+                                              text_color=C_TEXT)
+        self.calib_factor_lbl.pack(anchor="w", padx=16)
+        self.calib_check_lbl = ctk.CTkLabel(right, text="Conferência: —", font=("Courier", 13, "bold"),
+                                             text_color=C_TEXT)
+        self.calib_check_lbl.pack(anchor="w", padx=16, pady=(2, 16))
+
+        log_frame = ctk.CTkFrame(tab, fg_color=C_PANEL2, corner_radius=8)
+        log_frame.grid(row=1, column=1, sticky="nsew", padx=(8, 16), pady=(0, 16))
+        log_frame.grid_rowconfigure(1, weight=1)
+        log_frame.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(log_frame, text="LOG DE CALIBRAÇÃO", font=("Courier", 9),
+                     text_color=C_DIM).grid(row=0, column=0, sticky="w", padx=14, pady=(12, 4))
+        self.calib_log = ctk.CTkTextbox(log_frame, font=("Courier New", 10), fg_color=C_PANEL,
+                                         text_color=C_TEXT, wrap="word", state="disabled")
+        self.calib_log.grid(row=1, column=0, sticky="nsew", padx=10, pady=(0, 10))
+
+    def _calib_log_event(self, text: str):
+        ts = datetime.now().strftime("%H:%M:%S")
+        self.calib_log.configure(state="normal")
+        self.calib_log.insert("end", f"[{ts}] {text}\n")
+        self.calib_log.see("end")
+        self.calib_log.configure(state="disabled")
+
+    def _calib_tare(self):
+        if not self.esp_ok:
+            self._calib_log_event("⛔ ESP32 não conectado.")
+            return
+        self._send_cmd("calib_tare")
+        self._calib_log_event("Tara de calibração enviada — aguarde confirmação.")
+
+    def _calib_capture(self):
+        if not self.esp_ok:
+            self._calib_log_event("⛔ ESP32 não conectado.")
+            return
+        try:
+            known_g = float(self.calib_weight_input.get())
+            if known_g <= 0:
+                raise ValueError
+        except ValueError:
+            self._calib_log_event("⛔ Peso conhecido inválido — informe um número em gramas.")
+            return
+        self._send_cmd("calib_capture", {"known_g": known_g})
+        self._calib_log_event(f"Captura enviada com peso conhecido de {known_g:.1f} g — aguarde ESP32...")
 
     # ── ABA MISSÃO ────────────────────────────────────────────────
     def _build_tab_mission(self):
@@ -1653,6 +1847,11 @@ class TelemetriaApp(ctk.CTk):
             self._update_state_badge()
             dur = float(msg.get("duration", 0))
             pk  = float(msg.get("peak", 0))
+            # ⚠ CORRIGIDO: antes o card DURAÇÃO ficava congelado no último
+            # 'elapsed' mostrado durante a janela de confirmação
+            # (BURN_END_DELAY = 1.5s), divergindo do valor oficial salvo no
+            # CSV/plot. Agora sincroniza com o valor final aqui.
+            self.m_dur.configure(text=f"{dur:.2f}")
             self._log_event(f"Queima finalizada — {dur:.3f}s · Pico: {pk:.1f}N", "info")
             return
 
@@ -1675,6 +1874,7 @@ class TelemetriaApp(ctk.CTk):
                 pk  = float(msg.get("peak", 0))
                 imp = float(msg.get("impulse", 0))
                 dur = float(msg.get("duration", 0))
+                self.m_dur.configure(text=f"{dur:.2f}")
                 self._log_event(f"✓ Concluído — Pico: {pk}N · Impulso: {imp}N·s · Dur: {dur}s", "ok")
                 if msg.get("plot"):
                     self._log_event(f"Gráfico: {msg['plot']}", "info")
@@ -1731,6 +1931,28 @@ class TelemetriaApp(ctk.CTk):
         if t == "tare_ack":
             reached = msg.get("esp_reached", False)
             self._log_event("Tara aplicada." if reached else "Tara: ESP32 não conectado.", "info" if reached else "warn")
+            return
+
+        if t == "calib_result":
+            result = msg.get("calib_result", "")
+            if result == "tare_ok":
+                self._calib_log_event("✓ Tara de calibração confirmada pelo ESP32. Coloque o peso conhecido agora.")
+            elif result == "capture_ok":
+                factor   = float(msg.get("factor", 0))
+                known_g  = float(msg.get("known_g", 0))
+                check_g  = float(msg.get("check_g", 0))
+                err_pct  = ((check_g - known_g) / known_g * 100.0) if known_g else 0.0
+                self.calib_factor_lbl.configure(text=f"Fator: {factor:.2f}")
+                self.calib_check_lbl.configure(
+                    text=f"Conferência: {check_g:.1f} g (esperado {known_g:.1f} g, erro {err_pct:+.1f}%)",
+                    text_color=C_GREEN if abs(err_pct) < 3 else C_AMBER)
+                self._calib_log_event(
+                    f"✓ Capturado — fator={factor:.2f} · conferência={check_g:.1f}g "
+                    f"(esperado {known_g:.1f}g, erro {err_pct:+.1f}%). Fator salvo no ESP32."
+                )
+            elif result == "error":
+                reason = msg.get("reason", "desconhecido")
+                self._calib_log_event(f"⛔ Erro na calibração: {reason}")
             return
 
         if t == "drift_update":

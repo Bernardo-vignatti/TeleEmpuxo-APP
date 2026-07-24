@@ -62,7 +62,7 @@
 #define SERVER_PORT      8765
 #define SEND_INTERVAL_MS 20           // 50 Hz
 
-#define CAL_FACTOR       -2280.0f     // ajuste ate bater com peso conhecido
+#define CAL_FACTOR_DEFAULT  -2280.0f  // usado só se nunca houve calibração salva
 #define EMA_ALPHA        0.15f        // suavizacao exponencial (0=max suave)
 #define NOISE_FLOOR      0.25f        // dead-band em Newtons
 
@@ -89,6 +89,7 @@ char     serverIP[41]      = "192.168.1.100";
 bool     wsConnected       = false;
 bool     sessionActive     = false;
 float    filtered          = 0.0f;
+float    calFactor         = CAL_FACTOR_DEFAULT;   // fator ativo (persistido)
 unsigned long lastSend     = 0;
 unsigned long lastWifiChk  = 0;
 
@@ -124,6 +125,23 @@ void loadServerIP() {
     saved.toCharArray(serverIP, sizeof(serverIP));
     Serial.printf("[Prefs] IP carregado: %s\n", serverIP);
   }
+}
+
+// ── Calibração persistida (Preferences) ───────────────────────
+void loadCalFactor() {
+  prefs.begin("telemetria", true);
+  float saved = prefs.getFloat("cal_factor", CAL_FACTOR_DEFAULT);
+  prefs.end();
+  calFactor = saved;
+  Serial.printf("[Prefs] Fator de calibracao carregado: %.2f\n", calFactor);
+}
+
+void saveCalFactor(float factor) {
+  calFactor = factor;
+  prefs.begin("telemetria", false);
+  prefs.putFloat("cal_factor", factor);
+  prefs.end();
+  Serial.printf("[Calib] Fator salvo: %.2f\n", factor);
 }
 
 // ── Aplicar estado dos LEDs ao hardware ───────────────────────
@@ -237,7 +255,7 @@ void onWsEvent(WStype_t type, uint8_t* payload, size_t length) {
       break;
 
     case WStype_TEXT: {
-      StaticJsonDocument<128> rx;
+      StaticJsonDocument<192> rx;
       if (!deserializeJson(rx, payload, length)) {
 
         if (rx.containsKey("led")) {
@@ -273,6 +291,55 @@ void onWsEvent(WStype_t type, uint8_t* payload, size_t length) {
           scale.tare(5);
           Serial.println("[HX711] Tara remota aplicada.");
         }
+
+        // ── Calibração assistida (via app) ──────────────────────
+        if (rx.containsKey("calib")) {
+          const char* step = rx["calib"];
+
+          if (strcmp(step, "tare") == 0) {
+            scale.tare(10);
+            Serial.println("[Calib] Tara de calibracao OK (sem peso).");
+            StaticJsonDocument<96> reply;
+            reply["calib_result"] = "tare_ok";
+            String out; serializeJson(reply, out);
+            wsClient.sendTXT(out);
+
+          } else if (strcmp(step, "capture") == 0) {
+            float known_g = rx["known_g"] | 0.0f;
+            if (known_g <= 0.0f) {
+              Serial.println("[Calib] Peso conhecido invalido — ignorando captura.");
+              StaticJsonDocument<128> reply;
+              reply["calib_result"] = "error";
+              reply["reason"] = "peso_invalido";
+              String out; serializeJson(reply, out);
+              wsClient.sendTXT(out);
+            } else {
+              // Leitura crua (ja com offset da tara subtraido, SEM dividir pelo fator)
+              long raw = scale.get_value(15);
+              float known_kg = known_g / 1000.0f;
+              float newFactor = raw / known_kg;   // raw / kgf -> fator de escala
+
+              scale.set_scale(newFactor);
+              saveCalFactor(newFactor);
+
+              // Leitura de conferencia com o novo fator já aplicado
+              float check_kgf = scale.get_units(10);
+              float check_g   = check_kgf * 1000.0f;
+
+              Serial.printf("[Calib] raw=%ld  peso_conhecido=%.1fg  fator=%.2f  conferencia=%.1fg\n",
+                            raw, known_g, newFactor, check_g);
+
+              StaticJsonDocument<192> reply;
+              reply["calib_result"] = "capture_ok";
+              reply["raw"]          = raw;
+              reply["known_g"]      = known_g;
+              reply["factor"]       = newFactor;
+              reply["check_g"]      = check_g;
+              String out; serializeJson(reply, out);
+              wsClient.sendTXT(out);
+            }
+          }
+        }
       }
       break;
     }
@@ -304,6 +371,19 @@ void setup() {
   Serial.println("  Telemetria de Empuxo v2.5");
   Serial.println("=====================================");
 
+#if FORCE_PORTAL
+  // Aviso bem visível: FORCE_PORTAL=true apaga as credenciais WiFi salvas
+  // a cada boot e força o portal de configuração. É fácil esquecer de
+  // voltar para 'false' antes de ir a campo — o boot não deveria passar
+  // batido sem essa informação estampada.
+  Serial.println("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
+  Serial.println("!! FORCE_PORTAL = TRUE               !!");
+  Serial.println("!! Credenciais WiFi serao apagadas   !!");
+  Serial.println("!! a cada reinicio. Mude para false  !!");
+  Serial.println("!! antes de usar em campo!            !!");
+  Serial.println("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
+#endif
+
   pinMode(LED_YELLOW, OUTPUT);
   pinMode(LED_RED,    OUTPUT);
   digitalWrite(LED_YELLOW, LOW);
@@ -311,6 +391,7 @@ void setup() {
   bootSequence();
 
   loadServerIP();
+  loadCalFactor();
 
   // Detecta botao BOOT para forcar portal
   pinMode(BOOT_BTN, INPUT_PULLUP);
@@ -384,7 +465,8 @@ void setup() {
 
   // ── HX711 ─────────────────────────────────────────────────
   scale.begin(DOUT_PIN, SCK_PIN);
-  scale.set_scale(CAL_FACTOR);
+  scale.set_scale(calFactor);
+  Serial.printf("[HX711] Fator de calibracao ativo: %.2f\n", calFactor);
 
   Serial.println("[HX711] Aguardando estabilizar...");
   for (int i = 0; i < 10; i++) {
