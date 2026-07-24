@@ -1081,6 +1081,46 @@ async def run_backend(loop_queue: asyncio.Queue):
     global shutdown_event, gui_queue
     gui_queue = loop_queue
 
+    # ── Verificação prévia das portas ──────────────────────────────
+    # Sem isso, uma porta ocupada estoura um OSError que mata a thread do
+    # backend silenciosamente: a janela abre normalmente, mas sem servidor
+    # nenhum por trás — o usuário fica sem ESP32 e sem overlay, sem pista
+    # do motivo. Aqui detectamos antes e reportamos de forma legível.
+    def _porta_ocupada(porta: int) -> bool:
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind(("0.0.0.0", porta))
+            return False
+        except OSError:
+            return True
+        finally:
+            s.close()
+
+    ocupadas = [
+        (nome, p) for nome, p in [
+            ("ESP32 (WebSocket)",  ESP32_PORT),
+            ("Clientes/Overlay",   CLIENT_PORT),
+            ("HTTP (overlay OBS)", HTTP_PORT),
+        ] if _porta_ocupada(p)
+    ]
+
+    if ocupadas:
+        lista = ", ".join(f"{nome}:{p}" for nome, p in ocupadas)
+        msg_erro = (
+            f"Porta(s) em uso: {lista}. "
+            "Provavelmente já existe outra instância do TeleEmpuxo aberta. "
+            "Feche-a (ou finalize o processo python.exe) e abra novamente."
+        )
+        log.error(f"[BACKEND] {msg_erro}")
+        if gui_queue:
+            await gui_queue.put({"type": "backend_error", "message": msg_erro})
+        # Não levanta exceção: mantém a thread viva para que a GUI possa
+        # exibir o erro em vez de morrer com um traceback no console.
+        shutdown_event = asyncio.Event()
+        await shutdown_event.wait()
+        return
+
     esp_server = await websockets.serve(
         handle_esp32, ESP32_HOST, ESP32_PORT,
         ping_interval=None, ping_timeout=None,
@@ -1926,6 +1966,22 @@ class TelemetriaApp(ctk.CTk):
 
         if t == "plot_ready":
             self._log_event(f"Gráfico salvo: {msg.get('name', msg.get('path', ''))}", "ok")
+            return
+
+        if t == "backend_error":
+            texto = msg.get("message", "Falha ao iniciar o backend.")
+            self._log_event(f"⛔ {texto}", "err")
+            # Marca o indicador "Servidor" da barra superior como falho
+            try:
+                self.dot_ws.configure(text_color=C_RED2)
+            except Exception:
+                pass
+            # Popup — sem isso o erro passa despercebido no log lateral
+            try:
+                from tkinter import messagebox
+                messagebox.showerror("TeleEmpuxo — erro ao iniciar", texto)
+            except Exception:
+                pass
             return
 
         if t == "tare_ack":
