@@ -34,7 +34,7 @@
 #include <Preferences.h>
 
 // ── Forcar portal de configuracao (util para debug) ───────────
-#define FORCE_PORTAL  true
+#define FORCE_PORTAL  false
 
 // ── Pinos HX711 ──────────────────────────────────────────────
 #define DOUT_PIN     15
