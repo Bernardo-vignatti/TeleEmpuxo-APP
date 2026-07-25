@@ -250,28 +250,23 @@ Contém o sistema GO/NO-GO e a contagem regressiva. Veja a [seção 12](#12-máq
 
 ## 8. Overlays para OBS / Transmissão
 
-O app serve os overlays via HTTP na porta 8080. Use-os como **Fonte de Navegador** no OBS:
+O app serve os overlays via HTTP na porta 8080. Use-os como **Fonte de Navegador** no OBS. Os dois são clientes puros do WebSocket 8766 — só recebem dados, nunca enviam nada de volta — e reagem em tempo real aos controles de visibilidade da aba Overlay do app (mostrar/ocultar seções, mostrar/ocultar tudo).
 
 ### `overlay.html` — Overlay completo
 
-Exibe empuxo em tempo real, arco de progresso, histórico em gráfico e banner de resultado ao final.
+HUD de três colunas para transmissões com mais espaço na tela:
+
+- **Arco central** com gradiente cyan → âmbar → vermelho, marcador de pico retido (mostra onde o motor chegou, mesmo depois que a força cai) e zona de linha vermelha nos últimos 15% da escala
+- **Força instantânea** em destaque, com pulso vermelho durante a queima
+- **Linha de informações**: impulso, empuxo médio, taxa de amostragem (Hz), status do ESP32, estado da sessão
+- **Gráfico em tempo real** com linha de limiar de queima, linha de pico retido e janela de tempo calculada a partir da taxa real de amostragem
+- **Painéis laterais** de Pico de Empuxo e Tempo de Queima, cada um com uma micro-barra proporcional ao fundo de escala
+- **Faixa de segurança** no topo — aparece só durante a sessão e alterna entre *Armado*, *Queima ativa · não se aproxime* e *Resfriando · Xs*, espelhando o cooldown do LED vermelho do ESP32
+- **Card T-minus** no canto superior esquerdo com barra de progresso da contagem e chips de status do checklist GO/NO-GO
+- **Card de resultado** ao fim da sessão: pico, empuxo médio, impulso, duração, classe de motor estimada (padrão NAR/NARAM) e capacidade de levantamento em kgf
 
 ```
-http://<IP>:8080/overlay.html?ip=<IP>&port=8766
-```
-
-### `overlay_mini.html` — Overlay compacto (canto inferior esquerdo)
-
-HUD minimalista com fundo transparente — ideal para sobrepor ao vídeo sem ocupar muito espaço. Exibe:
-
-- Força de empuxo em tempo real (número grande)
-- Barra de progresso proporcional ao `MAX_FORCE`
-- Pico (N) · Tempo de queima (s) · Impulso (N·s)
-- Card de resultado ao fim da sessão (some após 30 s)
-- Pill de status de conexão
-
-```
-http://<IP>:8080/overlay_mini.html?ip=<IP>&port=8766&max=120
+http://<IP>:8080/overlay.html?ip=<IP>&port=8766&max=40
 ```
 
 **Parâmetros de URL:**
@@ -280,7 +275,40 @@ http://<IP>:8080/overlay_mini.html?ip=<IP>&port=8766&max=120
 |---|---|---|
 | `ip` | hostname atual | IP do servidor |
 | `port` | `8766` | Porta WebSocket dos clientes |
-| `max` | `120` | Força máxima para a barra de progresso (N) |
+| `max` | `120` | Fundo de escala do arco e do gráfico (N) — ajuste para o empuxo esperado do motor |
+| `thr` | `2.0` | Limiar de queima exibido como linha de referência no gráfico (N) |
+| `cooldown` | `15` | Duração do aviso "Resfriando" na faixa de segurança, em segundos |
+| `safety` | `1` | `safety=0` desliga a faixa de segurança do topo |
+| `dim` | `0` | `dim=1` escurece o vídeo por trás do card de resultado ao fim da sessão |
+
+### `overlay_mini.html` — Overlay compacto
+
+HUD minimalista com fundo transparente, pensado para ocupar pouco espaço sobre o vídeo:
+
+- Força de empuxo em tempo real (número grande) com etiqueta de estado (`idle` / `armado` / `queima` / `resfriando Xs` / `concluído`)
+- Barra de progresso com marcador de pico retido
+- Mini-gráfico (sparkline) com o histórico recente da força
+- Pico (N) · Tempo de queima (s) · Impulso (N·s)
+- Card de contagem regressiva (T-minus) quando a aba Missão está em uso
+- Card de resultado ao fim da sessão — pico, empuxo médio, impulso, duração, classe de motor estimada e capacidade de levantamento (some após 30 s)
+- Pill de status de conexão
+
+```
+http://<IP>:8080/overlay_mini.html?ip=<IP>&port=8766&max=40&pos=bl
+```
+
+**Parâmetros de URL:**
+
+| Parâmetro | Padrão | Descrição |
+|---|---|---|
+| `ip` | hostname atual | IP do servidor |
+| `port` | `8766` | Porta WebSocket dos clientes |
+| `max` | `120` | Fundo de escala da barra de progresso e do mini-gráfico (N) — ajuste para o empuxo esperado do motor |
+| `cooldown` | `15` | Duração do aviso "resfriando" na etiqueta de estado, em segundos |
+| `pos` | `bl` | Posição do HUD na tela: `bl` (inferior esquerda), `br` (inferior direita), `tl` (superior esquerda), `tr` (superior direita) |
+| `spark` | `1` | `spark=0` desliga o mini-gráfico |
+
+> **Dica:** o parâmetro `max` é o que define a escala da barra/arco de progresso. Se o motor testado empurra bem menos que 120 N, reduza esse valor na URL — do contrário a barra vai parecer quase vazia mesmo em queima plena. Veja a seção 16 para o passo a passo.
 
 > **Dica OBS:** Ative "Controlar áudio via OBS" desativado e marque "Transparência" na fonte de navegador para que o fundo transparente funcione corretamente.
 
@@ -579,6 +607,11 @@ Os arquivos também são acessíveis via HTTP:
 - Use `http://localhost:8080/overlay_mini.html` se estiver no mesmo computador
 - Verifique se a porta 8080 está liberada no firewall
 
+### Barra de progresso do overlay fica quase vazia
+- Isso acontece quando o parâmetro `max` da URL está maior que o empuxo real do motor (o padrão é 120 N, pensado para motores maiores)
+- Edite a URL da fonte de navegador no OBS e ajuste `&max=` para um valor próximo do pico esperado do motor, por exemplo `&max=25` para motores de classe A–C
+- Vale tanto para `overlay.html` (arco central e gráfico) quanto para `overlay_mini.html` (barra e mini-gráfico) — veja a tabela de parâmetros na seção 8
+
 ---
 
 ## 17. Parâmetros técnicos
@@ -617,4 +650,4 @@ Os arquivos também são acessíveis via HTTP:
 
 ---
 
-*Documentação v5.0 — junho de 2026.*
+*Documentação v5.1 — julho de 2026. Seção 8 (Overlays) atualizada para refletir o redesign de `overlay.html` e `overlay_mini.html`.*

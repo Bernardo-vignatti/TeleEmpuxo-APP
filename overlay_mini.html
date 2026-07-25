@@ -2,245 +2,326 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Telemetria — Teste</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700;800&family=Inter:wght@500;600;700&display=swap">
+
 <style>
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@500;600;700&display=swap');
+/* ════════════════════════════════════════════════════════════════
+   TeleEmpuxo — Overlay compacto (OBS)
+   Parâmetros de URL:
+     ?ip=       IP do servidor            (padrão: hostname atual)
+     ?port=     porta WebSocket clientes  (padrão: 8766)
+     ?max=      fundo de escala em N      (padrão: 120)
+     ?cooldown= segundos de resfriamento  (padrão: 15)
+     ?pos=      bl | br | tl | tr         (padrão: bl)
+     ?spark=0   desliga o mini-gráfico
+════════════════════════════════════════════════════════════════ */
 
-:root {
-  --bg:      transparent;
-  --panel:   rgba(9, 13, 20, .74);
-  --panel2:  rgba(13, 18, 28, .86);
-  --line:    rgba(255, 255, 255, .07);
-  --line-2:  rgba(255, 255, 255, .12);
-  --ink:     #f2f5f9;
-  --ink-dim: rgba(242, 245, 249, .48);
-  --ink-mute:rgba(242, 245, 249, .30);
-  --cyan:    #35d0f5;
-  --cyan-glow: rgba(53, 208, 245, .35);
-  --amber:   #ffb454;
-  --green:   #3ee08a;
-  --red:     #ff4d61;
-  --red-glow: rgba(255, 77, 97, .45);
-  --radius:  16px;
+:root{
+  --bg:        transparent;
+
+  --panel:     rgba(9,13,20,.74);
+  --panel2:    rgba(13,18,28,.86);
+  --line:      rgba(255,255,255,.07);
+  --line-2:    rgba(255,255,255,.13);
+
+  --ink:       #f2f5f9;
+  --ink-dim:   rgba(242,245,249,.50);
+  --ink-mute:  rgba(242,245,249,.30);
+
+  --cyan:      #35d0f5;
+  --cyan-glow: rgba(53,208,245,.35);
+  --amber:     #ffb454;
+  --green:     #3ee08a;
+  --red:       #ff4d61;
+  --red-glow:  rgba(255,77,97,.45);
+  --blue:      #5aa9ff;
+
+  --radius:    16px;
   --radius-sm: 12px;
-  --shadow:  0 24px 60px -16px rgba(0,0,0,.65), 0 2px 10px rgba(0,0,0,.35);
+
+  --edge:      inset 0 1px 0 rgba(255,255,255,.06);
+  --shadow:    0 24px 60px -16px rgba(0,0,0,.68), 0 2px 10px rgba(0,0,0,.38);
+
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: 'Inter', system-ui, -apple-system, Segoe UI, sans-serif;
+  --ease: cubic-bezier(.16,1,.3,1);
 }
 
-*, *::before, *::after { margin:0; padding:0; box-sizing:border-box; }
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
 
-body {
-  background: var(--bg);
-  overflow: hidden;
-  font-family: 'Inter', system-ui, sans-serif;
-  color: var(--ink);
-  -webkit-font-smoothing: antialiased;
-  font-feature-settings: "ss01", "cv11";
-}
-
-/* ── Container principal — canto inferior esquerdo ── */
-.hud {
-  position: fixed;
-  bottom: 28px;
-  left: 28px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  pointer-events: none;
-  width: clamp(260px, 26vw, 336px);
-  transition: opacity .5s cubic-bezier(.16,1,.3,1), transform .5s cubic-bezier(.16,1,.3,1);
-}
-body.ui-hidden .hud { opacity: 0; transform: translateY(18px); }
-
-/* ── Card base ── */
-.card {
-  background: var(--panel);
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  position: relative;
-  overflow: hidden;
-}
-/* fina linha de brilho no topo em vez dos brackets nos cantos */
-.card::before {
-  content: '';
-  position: absolute; top: 0; left: 0; right: 0; height: 1px;
-  background: linear-gradient(90deg, transparent, var(--line-2) 30%, var(--line-2) 70%, transparent);
-}
-.card::after { content: none; }
-
-/* ── Força principal ── */
-.force-card {
-  padding: 20px 22px 18px;
-  border-left: none;
-}
-.force-card::before {
-  background: linear-gradient(90deg, transparent, var(--cyan-glow) 25%, var(--cyan-glow) 75%, transparent);
-  opacity: .6;
-  transition: background .3s, opacity .3s;
-}
-.force-card.burning::before {
-  background: linear-gradient(90deg, transparent, var(--red-glow) 25%, var(--red-glow) 75%, transparent);
-  opacity: 1;
+body{
+  background:var(--bg);
+  overflow:hidden;
+  font-family:var(--sans);
+  color:var(--ink);
+  -webkit-font-smoothing:antialiased;
 }
 
-.force-label {
-  font-size: 9.5px; letter-spacing: 2.6px; text-transform: uppercase;
-  color: var(--ink-mute); font-weight: 600; margin-bottom: 10px;
-  display: flex; align-items: center; gap: 6px;
+/* ── Container ───────────────────────────────── */
+.hud{
+  position:fixed;
+  display:flex;flex-direction:column;gap:11px;
+  pointer-events:none;
+  width:clamp(268px,26vw,344px);
+  transition:opacity .5s var(--ease),transform .5s var(--ease);
 }
-.force-label::before {
-  content: ''; width: 4px; height: 4px; border-radius: 50%;
-  background: var(--cyan); box-shadow: 0 0 6px var(--cyan);
+.hud[data-pos="bl"]{bottom:28px;left:28px}
+.hud[data-pos="br"]{bottom:28px;right:28px}
+.hud[data-pos="tl"]{top:28px;left:28px}
+.hud[data-pos="tr"]{top:28px;right:28px}
+body.ui-hidden .hud{opacity:0;transform:translateY(18px)}
+
+/* ── Card base ──────────────────────────────── */
+.card{
+  background:var(--panel);
+  backdrop-filter:blur(22px) saturate(155%);
+  -webkit-backdrop-filter:blur(22px) saturate(155%);
+  border:1px solid var(--line);
+  border-radius:var(--radius);
+  box-shadow:var(--shadow),var(--edge);
+  position:relative;
+  overflow:hidden;
 }
-.force-row {
-  display: flex; align-items: baseline; gap: 8px;
-}
-.force-val {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 64px; font-weight: 700; line-height: 1;
-  letter-spacing: -2.5px; font-variant-numeric: tabular-nums;
-  color: var(--ink);
-  transition: color .2s, text-shadow .2s;
-}
-.force-val.burning {
-  color: #fff;
-  text-shadow: 0 0 18px rgba(255,77,97,.85), 0 0 46px rgba(255,77,97,.35);
-  animation: pulse .5s ease infinite alternate;
-}
-@keyframes pulse {
-  from { text-shadow: 0 0 16px rgba(255,77,97,.6); }
-  to   { text-shadow: 0 0 34px rgba(255,77,97,.95), 0 0 70px rgba(255,77,97,.4); }
-}
-.force-unit {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 15px; color: var(--ink-dim); font-weight: 500;
-  letter-spacing: .5px;
+/* fio de luz no topo — a assinatura do card */
+.card::before{
+  content:'';position:absolute;top:0;left:0;right:0;height:1px;z-index:2;
+  background:linear-gradient(90deg,transparent,var(--line-2) 30%,var(--line-2) 70%,transparent);
 }
 
-/* ── Barra de progresso da força ── */
-.force-bar-wrap {
-  margin-top: 14px;
-  height: 3px; background: rgba(255,255,255,.05);
-  border-radius: 3px; overflow: hidden;
+/* ── T-minus compacto ───────────────────────── */
+.tminus{
+  display:none;align-items:center;gap:12px;
+  padding:11px 16px 11px 14px;
+  border-left:3px solid var(--cyan);
+  border-radius:var(--radius-sm);
 }
-.force-bar {
-  height: 100%; border-radius: 3px;
-  background: linear-gradient(90deg, var(--cyan), var(--amber) 70%, var(--red));
-  width: 0%; transition: width .08s linear;
-  box-shadow: 0 0 8px var(--cyan-glow);
+.tminus.show{display:flex;animation:slideIn .35s var(--ease)}
+.tminus-key{
+  font-size:8.5px;letter-spacing:2.4px;text-transform:uppercase;
+  color:var(--ink-mute);font-weight:600;line-height:1.5;
+}
+.tminus-val{
+  font-family:var(--mono);font-size:28px;font-weight:800;line-height:1;
+  letter-spacing:-1.4px;font-variant-numeric:tabular-nums;color:var(--ink);
+  margin-left:auto;transition:color .35s,text-shadow .35s;
+}
+.tminus.urgent{border-left-color:var(--red)}
+.tminus.urgent .tminus-val{color:var(--red);text-shadow:0 0 18px rgba(255,77,97,.6)}
+.tminus.hold{border-left-color:var(--amber)}
+.tminus.hold .tminus-val{font-size:20px;letter-spacing:2px;color:var(--amber)}
+.tminus.scrub{border-left-color:var(--red)}
+.tminus.scrub .tminus-val{font-size:20px;letter-spacing:2px;color:var(--red)}
+
+/* ── Força principal ────────────────────────── */
+.force-card{padding:19px 21px 17px}
+.force-card::before{
+  background:linear-gradient(90deg,transparent,var(--cyan-glow) 25%,var(--cyan-glow) 75%,transparent);
+  opacity:.6;transition:background .3s,opacity .3s;
+}
+.force-card.burning::before{
+  background:linear-gradient(90deg,transparent,var(--red-glow) 25%,var(--red-glow) 75%,transparent);
+  opacity:1;
 }
 
-/* ── Métricas secundárias ── */
-.metrics-card {
-  padding: 10px;
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 8px;
+.force-head{display:flex;align-items:center;gap:8px;margin-bottom:9px}
+.force-label{
+  font-size:9.5px;letter-spacing:2.6px;text-transform:uppercase;
+  color:var(--ink-mute);font-weight:600;
+  display:flex;align-items:center;gap:6px;
 }
-.metric {
-  display: flex; flex-direction: column; align-items: center;
-  gap: 5px;
-  padding: 10px 6px 9px;
-  border-right: none;
-  background: rgba(255,255,255,.025);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+.force-label::before{
+  content:'';width:4px;height:4px;border-radius:50%;
+  background:var(--cyan);box-shadow:0 0 6px var(--cyan);
+  transition:background .3s,box-shadow .3s;
 }
-.metric-val {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 17px; font-weight: 700; color: var(--ink);
-  font-variant-numeric: tabular-nums;
-  transition: color .2s;
-}
-.metric-lbl {
-  font-size: 7.5px; letter-spacing: 1.6px; text-transform: uppercase;
-  color: var(--ink-mute); font-weight: 600;
-}
-.metric-val.cyan  { color: var(--cyan); }
-.metric-val.amber { color: var(--amber); }
-.metric-val.green { color: var(--green); }
-.metric-val.red   { color: var(--red); }
+.force-card.burning .force-label::before{background:var(--red);box-shadow:0 0 7px var(--red)}
 
-/* ── Status pill ── */
-.pill {
-  display: flex; align-items: center; gap: 9px;
-  padding: 9px 16px;
-  background: var(--panel2);
-  backdrop-filter: blur(12px);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  box-shadow: var(--shadow);
-  align-self: flex-start;
+/* etiqueta de estado à direita do rótulo */
+.state-tag{
+  margin-left:auto;
+  font-family:var(--mono);font-size:8px;letter-spacing:1.6px;
+  text-transform:uppercase;color:var(--ink-mute);
+  border:1px solid var(--line);border-radius:999px;
+  padding:3px 9px;transition:color .3s,border-color .3s;
 }
-.pill-dot {
-  width: 6px; height: 6px; border-radius: 50%;
-  background: #4a4f5a; flex-shrink: 0;
-  transition: background .3s, box-shadow .3s;
+.state-tag.live{color:var(--cyan);border-color:rgba(53,208,245,.3)}
+.state-tag.burn{color:#fff;border-color:rgba(255,77,97,.55);background:rgba(255,77,97,.14)}
+.state-tag.cool{color:var(--amber);border-color:rgba(255,180,84,.35)}
+.state-tag.done{color:var(--green);border-color:rgba(62,224,138,.3)}
+
+.force-row{display:flex;align-items:baseline;gap:8px}
+.force-val{
+  font-family:var(--mono);
+  font-size:62px;font-weight:800;line-height:1;
+  letter-spacing:-3px;font-variant-numeric:tabular-nums;color:var(--ink);
+  transition:color .2s,text-shadow .2s;
 }
-.pill-dot.live { background: var(--cyan); box-shadow: 0 0 9px var(--cyan); animation: blink 1.2s infinite; }
-.pill-dot.ok   { background: var(--green); box-shadow: 0 0 9px var(--green); }
-.pill-dot.warn { background: var(--amber); box-shadow: 0 0 9px var(--amber); animation: blink .7s infinite; }
-.pill-dot.err  { background: var(--red);   box-shadow: 0 0 9px var(--red);   animation: blink .4s infinite; }
-@keyframes blink { 50% { opacity: .25; } }
-.pill-txt {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 10px; letter-spacing: 1.4px; text-transform: uppercase;
-  color: var(--ink-dim);
+.force-val.burning{
+  color:#fff;
+  text-shadow:0 0 18px rgba(255,77,97,.85),0 0 46px rgba(255,77,97,.35);
+  animation:pulse .5s ease infinite alternate;
+}
+@keyframes pulse{
+  from{text-shadow:0 0 16px rgba(255,77,97,.6)}
+  to  {text-shadow:0 0 34px rgba(255,77,97,.95),0 0 70px rgba(255,77,97,.4)}
+}
+.force-unit{
+  font-family:var(--mono);font-size:15px;color:var(--ink-dim);
+  font-weight:500;letter-spacing:.5px;
 }
 
-/* ── Flash queima ── */
-.burn-flash {
-  position: fixed; inset: 0;
-  background: radial-gradient(circle at 16% 92%, rgba(255,77,97,.28), transparent 58%);
-  pointer-events: none; opacity: 0; z-index: 100;
+/* ── Barra + marcador de pico ───────────────── */
+.force-bar-wrap{
+  position:relative;margin-top:13px;
+  height:4px;background:rgba(255,255,255,.06);
+  border-radius:3px;
 }
-.burn-flash.active { animation: flashIn .5s ease-out forwards; }
-@keyframes flashIn { 0%{opacity:.65} 100%{opacity:0} }
-
-/* ── Resultado final ── */
-.result-card {
-  padding: 18px 20px 20px;
-  border-left: none;
-  display: none;
+.force-bar{
+  height:100%;border-radius:3px;width:0%;
+  background:linear-gradient(90deg,var(--cyan),var(--cyan) 70%,var(--cyan));
+  box-shadow:0 0 9px var(--cyan-glow);
+  transition:width .1s linear;
 }
-.result-card::before {
-  background: linear-gradient(90deg, transparent, rgba(62,224,138,.4) 25%, rgba(62,224,138,.4) 75%, transparent);
+/* traço fino que retém a posição do pico */
+.peak-mark{
+  position:absolute;top:-3px;bottom:-3px;width:2px;
+  background:var(--amber);border-radius:2px;
+  box-shadow:0 0 8px rgba(255,180,84,.75);
+  left:0;opacity:0;transition:left .25s var(--ease),opacity .3s;
 }
-.result-card.show { display: block; animation: slideIn .4s cubic-bezier(.16,1,.3,1); }
-@keyframes slideIn { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
-.result-title {
-  font-size: 9.5px; letter-spacing: 2.6px; text-transform: uppercase;
-  color: var(--green); margin-bottom: 16px; font-weight: 700;
-  display: flex; align-items: center; gap: 6px;
-}
-.result-title::before {
-  content: ''; width: 4px; height: 4px; border-radius: 50%;
-  background: var(--green); box-shadow: 0 0 6px var(--green);
-}
-.result-grid {
-  display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px;
-}
-.result-item { display: flex; flex-direction: column; gap: 5px; }
-.result-val {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 20px; font-weight: 700; color: var(--ink);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -.5px;
-}
-.result-lbl {
-  font-size: 7.5px; letter-spacing: 1.6px; text-transform: uppercase;
-  color: var(--ink-mute); font-weight: 600;
+.bar-scale{
+  display:flex;justify-content:space-between;margin-top:6px;
+  font-family:var(--mono);font-size:7.5px;letter-spacing:1.2px;color:var(--ink-mute);
 }
 
-/* ── Responsivo ── */
-@media (max-width: 560px) {
-  .hud { left: 16px; bottom: 16px; width: min(84vw, 300px); gap: 10px; }
-  .force-val { font-size: 48px; letter-spacing: -1.5px; }
-  .force-card { padding: 16px 18px 16px; }
-  .metric-val { font-size: 15px; }
-  .result-val { font-size: 17px; }
+/* ── Mini-gráfico ───────────────────────────── */
+.spark-wrap{
+  position:relative;margin-top:12px;
+  border-top:1px solid var(--line);padding-top:10px;
+}
+.spark-wrap.off{display:none}
+canvas#spark{width:100%;height:38px;display:block}
+
+/* ── Métricas ───────────────────────────────── */
+.metrics-card{padding:10px;display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.metric{
+  display:flex;flex-direction:column;align-items:center;gap:5px;
+  padding:10px 6px 9px;
+  background:rgba(255,255,255,.025);
+  border:1px solid var(--line);
+  border-radius:var(--radius-sm);
+}
+.metric-val{
+  font-family:var(--mono);font-size:17px;font-weight:800;color:var(--ink);
+  font-variant-numeric:tabular-nums;letter-spacing:-.4px;transition:color .2s;
+}
+.metric-lbl{
+  font-size:7.5px;letter-spacing:1.6px;text-transform:uppercase;
+  color:var(--ink-mute);font-weight:600;
+}
+.metric-val.cyan {color:var(--cyan)}
+.metric-val.amber{color:var(--amber)}
+.metric-val.green{color:var(--green)}
+.metric-val.red  {color:var(--red)}
+
+/* ── Pílula de status ───────────────────────── */
+.pill{
+  display:flex;align-items:center;gap:9px;
+  padding:9px 16px;
+  background:var(--panel2);
+  backdrop-filter:blur(14px);
+  -webkit-backdrop-filter:blur(14px);
+  border:1px solid var(--line);
+  border-radius:999px;
+  box-shadow:var(--shadow),var(--edge);
+  align-self:flex-start;
+}
+.hud[data-pos="br"] .pill,
+.hud[data-pos="tr"] .pill{align-self:flex-end}
+.pill-dot{
+  width:6px;height:6px;border-radius:50%;background:#4a4f5a;flex-shrink:0;
+  transition:background .3s,box-shadow .3s;
+}
+.pill-dot.live{background:var(--cyan); box-shadow:0 0 9px var(--cyan); animation:blink 1.2s infinite}
+.pill-dot.ok  {background:var(--green);box-shadow:0 0 9px var(--green)}
+.pill-dot.warn{background:var(--amber);box-shadow:0 0 9px var(--amber);animation:blink .7s infinite}
+.pill-dot.err {background:var(--red);  box-shadow:0 0 9px var(--red);  animation:blink .4s infinite}
+@keyframes blink{50%{opacity:.25}}
+.pill-txt{
+  font-family:var(--mono);font-size:10px;letter-spacing:1.4px;
+  text-transform:uppercase;color:var(--ink-dim);
+}
+
+/* ── Flash de ignição ───────────────────────── */
+.burn-flash{
+  position:fixed;inset:0;pointer-events:none;opacity:0;z-index:100;
+  background:radial-gradient(circle at 16% 92%,rgba(255,77,97,.26),transparent 58%);
+}
+.burn-flash.active{animation:flashIn .5s ease-out forwards}
+@keyframes flashIn{0%{opacity:.62}100%{opacity:0}}
+
+/* ── Resultado ──────────────────────────────── */
+.result-card{padding:17px 19px 18px;display:none}
+.result-card::before{
+  background:linear-gradient(90deg,transparent,rgba(62,224,138,.4) 25%,rgba(62,224,138,.4) 75%,transparent);
+}
+.result-card.show{display:block;animation:slideIn .4s var(--ease)}
+@keyframes slideIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+
+.result-head{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.result-title{
+  font-size:9.5px;letter-spacing:2.6px;text-transform:uppercase;
+  color:var(--green);font-weight:700;
+  display:flex;align-items:center;gap:6px;
+}
+.result-title::before{
+  content:'';width:4px;height:4px;border-radius:50%;
+  background:var(--green);box-shadow:0 0 6px var(--green);
+}
+.result-class{
+  margin-left:auto;
+  font-family:var(--mono);font-size:19px;font-weight:800;letter-spacing:-.5px;
+  color:var(--cyan);text-shadow:0 0 16px rgba(53,208,245,.4);
+}
+
+.result-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.result-item{display:flex;flex-direction:column;gap:5px}
+.result-val{
+  font-family:var(--mono);font-size:17px;font-weight:800;color:var(--ink);
+  font-variant-numeric:tabular-nums;letter-spacing:-.6px;
+}
+.result-lbl{
+  font-size:7px;letter-spacing:1.3px;text-transform:uppercase;
+  color:var(--ink-mute);font-weight:600;
+}
+.result-foot{
+  margin-top:13px;padding-top:11px;border-top:1px solid var(--line);
+  font-family:var(--mono);font-size:9px;letter-spacing:1px;color:var(--ink-dim);
+}
+.result-foot b{color:var(--ink);font-weight:700}
+
+/* ── Responsivo ─────────────────────────────── */
+@media (max-width:560px){
+  .hud{width:min(86vw,300px);gap:9px}
+  .hud[data-pos="bl"],.hud[data-pos="br"]{bottom:16px}
+  .hud[data-pos="tl"],.hud[data-pos="tr"]{top:16px}
+  .hud[data-pos="bl"],.hud[data-pos="tl"]{left:16px}
+  .hud[data-pos="br"],.hud[data-pos="tr"]{right:16px}
+  .force-val{font-size:48px;letter-spacing:-2px}
+  .force-card{padding:16px 18px}
+  .metric-val{font-size:15px}
+  .result-val{font-size:15px}
+  .result-grid{grid-template-columns:repeat(2,1fr)}
+}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
 }
 </style>
 </head>
@@ -248,21 +329,43 @@ body.ui-hidden .hud { opacity: 0; transform: translateY(18px); }
 
 <div class="burn-flash" id="burnFlash"></div>
 
-<div class="hud" id="hud">
+<div class="hud" id="hud" data-pos="bl">
+
+  <!-- Contagem regressiva -->
+  <div class="card tminus" id="tminusCard">
+    <div>
+      <div class="tminus-key">T-minus</div>
+      <div class="tminus-key" id="tminusStatus" style="color:var(--ink-dim);letter-spacing:1.4px">aguardando</div>
+    </div>
+    <div class="tminus-val" id="tminusVal">--</div>
+  </div>
 
   <!-- Força principal -->
   <div class="card force-card" id="forceCard">
-    <div class="force-label">Força de Empuxo</div>
+    <div class="force-head">
+      <div class="force-label">Força de Empuxo</div>
+      <div class="state-tag" id="stateTag">idle</div>
+    </div>
     <div class="force-row">
       <div class="force-val" id="valForce">0.0</div>
       <div class="force-unit">N</div>
     </div>
+
     <div class="force-bar-wrap">
       <div class="force-bar" id="forceBar"></div>
+      <div class="peak-mark" id="peakMark"></div>
+    </div>
+    <div class="bar-scale">
+      <span>0</span>
+      <span id="barMax">120 N</span>
+    </div>
+
+    <div class="spark-wrap" id="sparkWrap">
+      <canvas id="spark" height="38"></canvas>
     </div>
   </div>
 
-  <!-- Métricas: pico · tempo · impulso -->
+  <!-- Métricas -->
   <div class="card metrics-card">
     <div class="metric">
       <div class="metric-val amber" id="valPeak">0</div>
@@ -278,26 +381,34 @@ body.ui-hidden .hud { opacity: 0; transform: translateY(18px); }
     </div>
   </div>
 
-  <!-- Resultado ao fim da sessão -->
+  <!-- Resultado -->
   <div class="card result-card" id="resultCard">
-    <div class="result-title">Resultado do Teste</div>
+    <div class="result-head">
+      <div class="result-title">Resultado do Teste</div>
+      <div class="result-class" id="rClass">—</div>
+    </div>
     <div class="result-grid">
       <div class="result-item">
         <div class="result-val" id="rPeak">—</div>
         <div class="result-lbl">Pico (N)</div>
       </div>
       <div class="result-item">
+        <div class="result-val" id="rAvg">—</div>
+        <div class="result-lbl">Média (N)</div>
+      </div>
+      <div class="result-item">
         <div class="result-val" id="rImp">—</div>
-        <div class="result-lbl">Impulso (N·s)</div>
+        <div class="result-lbl">Impulso</div>
       </div>
       <div class="result-item">
         <div class="result-val" id="rDur">—</div>
         <div class="result-lbl">Duração (s)</div>
       </div>
     </div>
+    <div class="result-foot" id="rFoot">Levantamento: <b>—</b></div>
   </div>
 
-  <!-- Status de conexão -->
+  <!-- Conexão -->
   <div class="pill">
     <div class="pill-dot" id="pillDot"></div>
     <div class="pill-txt" id="pillTxt">conectando...</div>
@@ -306,50 +417,191 @@ body.ui-hidden .hud { opacity: 0; transform: translateY(18px); }
 </div>
 
 <script>
-// ── Config ──────────────────────────────────────────
+'use strict';
+
+/* ── Config ─────────────────────────────────── */
 const params  = new URLSearchParams(location.search);
 const WS_IP   = params.get('ip')   || location.hostname || 'localhost';
 const WS_PORT = params.get('port') || '8766';
 const WS_URL  = `ws://${WS_IP}:${WS_PORT}`;
-const MAX_F   = parseFloat(params.get('max') || '120');
 
-// ── Estado ──────────────────────────────────────────
+const num = (v, fb) => { const n = parseFloat(v); return Number.isFinite(n) && n > 0 ? n : fb; };
+const MAX_F    = num(params.get('max'), 10);
+const COOLDOWN = num(params.get('cooldown'), 15);
+const SPARK_ON = params.get('spark') !== '0';
+
+const POS = ['bl','br','tl','tr'];
+const pos = POS.includes(params.get('pos')) ? params.get('pos') : 'bl';
+
+const G_ACCENT = 9.80665;
+const SPARK_N  = 220;
+
+/* ── Estado ─────────────────────────────────── */
 const S = { IDLE:'idle', RUNNING:'running', COMPLETE:'complete' };
-let sysState  = S.IDLE;
-let burning   = false;
-let frozenTime = null;
+const M = { IDLE:'mission_idle', COUNTING:'mission_counting', HOLD:'mission_hold', SCRUBBED:'mission_scrubbed' };
 
-// ── Elementos ───────────────────────────────────────
-const elForce    = document.getElementById('valForce');
-const elPeak     = document.getElementById('valPeak');
-const elTime     = document.getElementById('valTime');
-const elImp      = document.getElementById('valImp');
-const forceBar   = document.getElementById('forceBar');
-const forceCard  = document.getElementById('forceCard');
-const burnFlash  = document.getElementById('burnFlash');
-const resultCard = document.getElementById('resultCard');
-const pillDot    = document.getElementById('pillDot');
-const pillTxt    = document.getElementById('pillTxt');
+let sysState     = S.IDLE;
+let missionState = M.IDLE;
+let burning      = false;
+let frozenTime   = null;
+let livePeak     = 0;
+let cooldownEnds = 0;
+let holdSeconds  = null;
+let sparkData    = [];
+let needsSpark   = false;
 
-// ── Dados ────────────────────────────────────────────
-function handleData(d) {
+/* ── Elementos ──────────────────────────────── */
+const $ = id => document.getElementById(id);
+
+const hud        = $('hud');
+const elForce    = $('valForce'), elPeak = $('valPeak'), elTime = $('valTime'), elImp = $('valImp');
+const forceBar   = $('forceBar'), peakMark = $('peakMark'), forceCard = $('forceCard');
+const stateTag   = $('stateTag');
+const burnFlash  = $('burnFlash'), resultCard = $('resultCard');
+const pillDot    = $('pillDot'),  pillTxt = $('pillTxt');
+const sparkWrap  = $('sparkWrap'), sparkCv = $('spark');
+const sctx       = sparkCv.getContext('2d');
+const tminusCard = $('tminusCard'), tminusVal = $('tminusVal'), tminusStatus = $('tminusStatus');
+
+hud.setAttribute('data-pos', pos);
+$('barMax').textContent = (MAX_F >= 100 ? MAX_F.toFixed(0) : MAX_F.toFixed(1)) + ' N';
+if (!SPARK_ON) sparkWrap.classList.add('off');
+
+/* ── Mini-gráfico ───────────────────────────── */
+function resizeSpark(){
+  if (!SPARK_ON) return;
+  const dpr = window.devicePixelRatio || 1;
+  sparkCv.width  = Math.max(1, Math.round(sparkCv.offsetWidth  * dpr));
+  sparkCv.height = Math.max(1, Math.round(sparkCv.offsetHeight * dpr));
+  drawSpark();
+}
+window.addEventListener('load', resizeSpark);
+window.addEventListener('resize', resizeSpark);
+setTimeout(resizeSpark, 60);
+
+function drawSpark(){
+  if (!SPARK_ON) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = sparkCv.width / dpr, h = sparkCv.height / dpr;
+  sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  sctx.clearRect(0, 0, w, h);
+  if (sparkData.length < 2) return;
+
+  const absMax = Math.max(...sparkData.map(Math.abs), livePeak, MAX_F * 0.15);
+  const zero   = h * 0.88;
+  const yOf    = v => zero - (v / absMax) * (zero - 3);
+
+  // pico retido
+  if (livePeak > 0.5){
+    sctx.beginPath();
+    sctx.strokeStyle = 'rgba(255,180,84,.35)';
+    sctx.setLineDash([2, 3]); sctx.lineWidth = 1;
+    sctx.moveTo(0, yOf(livePeak)); sctx.lineTo(w, yOf(livePeak));
+    sctx.stroke(); sctx.setLineDash([]);
+  }
+
+  const trace = () => {
+    sctx.beginPath();
+    const n = sparkData.length - 1;
+    for (let i = 0; i <= n; i++){
+      const x = (i / n) * w, y = yOf(sparkData[i]);
+      i === 0 ? sctx.moveTo(x, y) : sctx.lineTo(x, y);
+    }
+  };
+
+  trace();
+  sctx.lineTo(w, yOf(0)); sctx.lineTo(0, yOf(0)); sctx.closePath();
+  const g = sctx.createLinearGradient(0, 0, 0, h);
+  if (burning){ g.addColorStop(0,'rgba(255,77,97,.46)'); g.addColorStop(1,'rgba(255,77,97,0)'); }
+  else        { g.addColorStop(0,'rgba(53,208,245,.28)'); g.addColorStop(1,'rgba(53,208,245,0)'); }
+  sctx.fillStyle = g; sctx.fill();
+
+  const col = burning ? '#ff4d61' : '#35d0f5';
+  trace();
+  sctx.strokeStyle = col;
+  sctx.lineWidth = burning ? 2 : 1.5;
+  sctx.lineJoin = sctx.lineCap = 'round';
+  sctx.shadowColor = col; sctx.shadowBlur = burning ? 8 : 4;
+  sctx.stroke(); sctx.shadowBlur = 0;
+
+  sctx.beginPath();
+  sctx.arc(w - 1.5, yOf(sparkData[sparkData.length - 1]), burning ? 3 : 2.4, 0, Math.PI * 2);
+  sctx.fillStyle = col; sctx.shadowColor = col; sctx.shadowBlur = 10;
+  sctx.fill(); sctx.shadowBlur = 0;
+}
+
+function frame(){
+  if (needsSpark){ drawSpark(); needsSpark = false; }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ── Etiqueta de estado ─────────────────────── */
+function updateStateTag(){
+  const cooling = Date.now() < cooldownEnds;
+  stateTag.className = 'state-tag';
+
+  if (burning && sysState === S.RUNNING){
+    stateTag.textContent = 'queima'; stateTag.classList.add('burn');
+  } else if (cooling){
+    stateTag.textContent = `resfriando ${Math.ceil((cooldownEnds - Date.now())/1000)}s`;
+    stateTag.classList.add('cool');
+  } else if (missionState === M.HOLD){
+    stateTag.textContent = 'hold'; stateTag.classList.add('cool');
+  } else if (sysState === S.RUNNING){
+    stateTag.textContent = 'armado'; stateTag.classList.add('live');
+  } else if (sysState === S.COMPLETE){
+    stateTag.textContent = 'concluído'; stateTag.classList.add('done');
+  } else {
+    stateTag.textContent = 'idle';
+  }
+}
+setInterval(() => { if (Date.now() < cooldownEnds + 1200) updateStateTag(); }, 500);
+
+/* ── Classe NAR ─────────────────────────────── */
+const NAR_CLASSES = [
+  [0.3125,'⅛A'],[0.625,'¼A'],[1.25,'½A'],[2.5,'A'],[5,'B'],[10,'C'],[20,'D'],
+  [40,'E'],[80,'F'],[160,'G'],[320,'H'],[640,'I'],[1280,'J'],[2560,'K'],
+  [5120,'L'],[10240,'M'],[20480,'N'],[40960,'O']
+];
+function narClass(impulse){
+  if (!(impulse > 0.3125)) return null;
+  for (const [max, letter] of NAR_CLASSES) if (impulse <= max) return letter;
+  return 'O+';
+}
+
+/* ── Dados ──────────────────────────────────── */
+function handleData(d){
   if (sysState !== S.RUNNING) return;
 
-  const force   = parseFloat(d.f       ?? 0);
-  const elapsed = parseFloat(d.elapsed ?? 0);
-  const peak    = parseFloat(d.peak    ?? 0);
-  const impulse = parseFloat(d.impulse ?? 0);
+  const force   = parseFloat(d.f       ?? 0) || 0;
+  const elapsed = parseFloat(d.elapsed ?? 0) || 0;
+  const peak    = parseFloat(d.peak    ?? 0) || 0;
+  const impulse = parseFloat(d.impulse ?? 0) || 0;
+
+  livePeak = peak;
 
   elForce.textContent = force.toFixed(1);
+  elForce.style.color = force < -1 ? 'var(--blue)' : '';
   elPeak.textContent  = peak < 0.5 ? '0' : peak.toFixed(1);
   elImp.textContent   = impulse.toFixed(3);
 
-  // Barra
   const pct = Math.min(Math.abs(force) / MAX_F * 100, 100);
   forceBar.style.width = pct + '%';
 
-  // Tempo de queima
-  if (frozenTime !== null && !d.burning) {
+  const peakPct = Math.min(peak / MAX_F * 100, 100);
+  if (peak > 0.5){
+    peakMark.style.left    = peakPct + '%';
+    peakMark.style.opacity = '1';
+  } else {
+    peakMark.style.opacity = '0';
+  }
+
+  sparkData.push(force);
+  if (sparkData.length > SPARK_N) sparkData.shift();
+  needsSpark = true;
+
+  if (frozenTime !== null && !d.burning){
     elTime.textContent = frozenTime;
   } else {
     const ts = elapsed.toFixed(2);
@@ -357,95 +609,190 @@ function handleData(d) {
     if (d.burning) frozenTime = ts;
   }
 
-  // Estado burning
   const wasBurning = burning;
   burning = !!d.burning;
-  if (burning !== wasBurning) {
+  if (burning !== wasBurning){
     elForce.classList.toggle('burning', burning);
     forceCard.classList.toggle('burning', burning);
-    if (burning) {
+    if (burning){
       burnFlash.classList.remove('active');
       void burnFlash.offsetWidth;
       burnFlash.classList.add('active');
+    } else {
+      cooldownEnds = Date.now() + COOLDOWN * 1000;
     }
+    updateStateTag();
   }
 }
 
-// ── Fim de sessão ────────────────────────────────────
-function onSessionEnd(msg) {
-  const peak    = parseFloat(msg.peak     ?? 0);
-  const impulse = parseFloat(msg.impulse  ?? 0);
-  const dur     = parseFloat(msg.duration ?? 0);
-  document.getElementById('rPeak').textContent = peak.toFixed(1);
-  document.getElementById('rImp').textContent  = impulse.toFixed(3);
-  document.getElementById('rDur').textContent  = dur.toFixed(2);
+/* ── Fim de sessão ──────────────────────────── */
+function onSessionEnd(msg){
+  const peak    = parseFloat(msg.peak     ?? 0) || 0;
+  const impulse = parseFloat(msg.impulse  ?? 0) || 0;
+  const dur     = parseFloat(msg.duration ?? 0) || 0;
+  const avg     = dur > 0.05 ? impulse / dur : 0;
+
+  $('rPeak').textContent = peak.toFixed(1);
+  $('rImp').textContent  = impulse.toFixed(3);
+  $('rDur').textContent  = dur.toFixed(2);
+  $('rAvg').textContent  = avg.toFixed(1);
+
+  const cls = narClass(impulse);
+  $('rClass').textContent = cls ? cls + (avg >= 1 ? Math.round(avg) : '') : '—';
+
+  $('rFoot').innerHTML = avg > 0
+    ? `Levantamento: <b>${(avg / G_ACCENT).toFixed(2)} kgf</b> · voo estável até <b>${(avg / G_ACCENT / 5).toFixed(2)} kgf</b>`
+    : 'Nenhuma queima registrada nesta sessão';
+
   resultCard.classList.add('show');
-  // Some after 30s
-  setTimeout(() => resultCard.classList.remove('show'), 30000);
+  clearTimeout(onSessionEnd._t);
+  onSessionEnd._t = setTimeout(() => resultCard.classList.remove('show'), 30000);
 }
 
-// ── Reset visual ─────────────────────────────────────
-function resetVisuals() {
-  elForce.textContent = '0.0';
-  elPeak.textContent  = '0';
-  elTime.textContent  = '--';
-  elImp.textContent   = '0.000';
+/* ── Reset visual ───────────────────────────── */
+function resetVisuals(){
+  elForce.textContent  = '0.0';
+  elForce.style.color  = '';
+  elPeak.textContent   = '0';
+  elTime.textContent   = '--';
+  elImp.textContent    = '0.000';
   forceBar.style.width = '0%';
-  frozenTime = null; burning = false;
+  peakMark.style.opacity = '0';
+  frozenTime = null; burning = false; livePeak = 0;
+  sparkData = []; needsSpark = true; drawSpark();
   elForce.classList.remove('burning');
   forceCard.classList.remove('burning');
   resultCard.classList.remove('show');
+  updateStateTag();
 }
 
-// ── Handler principal ────────────────────────────────
-function handleMsg(msg) {
+/* ── Missão ─────────────────────────────────── */
+function formatT(s){
+  if (s === null || s === undefined || isNaN(s)) return '--';
+  const m = Math.floor(s / 60), sec = String(s % 60).padStart(2, '0');
+  return m > 0 ? `${m}:${sec}` : String(s).padStart(2, '0');
+}
+
+function applyMissionMsg(msg){
+  const t = msg.type || '';
+  const s = msg.mission_seconds ?? null;
+
+  if (t === 'mission_start'){
+    missionState = M.COUNTING;
+    tminusCard.classList.add('show');
+    tminusCard.classList.remove('hold', 'scrub', 'urgent');
+    tminusVal.textContent = formatT(s);
+    tminusStatus.textContent = 'contagem ativa';
+  }
+  else if (t === 'mission_tick'){
+    if (missionState !== M.COUNTING) return;
+    if (s !== null){
+      tminusVal.textContent = formatT(s);
+      tminusCard.classList.toggle('urgent', s <= 10);
+    }
+  }
+  else if (t === 'mission_hold'){
+    holdSeconds  = s;
+    missionState = M.HOLD;
+    tminusCard.classList.add('show', 'hold');
+    tminusCard.classList.remove('scrub', 'urgent');
+    tminusVal.textContent = 'HOLD';
+    tminusStatus.textContent = msg.hold_reason || 'contagem pausada';
+  }
+  else if (t === 'mission_resume'){
+    missionState = M.COUNTING;
+    tminusCard.classList.remove('hold', 'scrub', 'urgent');
+    tminusVal.textContent = formatT(holdSeconds);
+    tminusStatus.textContent = 'contagem ativa';
+  }
+  else if (t === 'mission_scrub'){
+    missionState = M.SCRUBBED;
+    tminusCard.classList.add('show', 'scrub');
+    tminusCard.classList.remove('hold', 'urgent');
+    tminusVal.textContent = 'SCRUB';
+    tminusStatus.textContent = msg.scrub_reason || 'teste cancelado';
+  }
+  else if (t === 'mission_blocked'){
+    tminusCard.classList.add('show');
+    tminusStatus.textContent = msg.reason || 'no-go';
+  }
+  else if (t === 'mission_t0'){
+    missionState = M.IDLE;
+    tminusCard.classList.remove('show', 'urgent');
+    tminusStatus.textContent = 'T-0';
+  }
+  else if (t === 'mission_reset'){
+    missionState = M.IDLE;
+    tminusCard.classList.remove('show', 'hold', 'scrub', 'urgent');
+    tminusVal.textContent = '--';
+    tminusStatus.textContent = 'aguardando';
+  }
+
+  updateStateTag();
+}
+
+/* ── Handler principal ──────────────────────── */
+function handleMsg(msg){
   const t = msg.type;
 
-  if (t === 'state_update') {
+  if (t === 'state_update'){
     const prev = sysState;
     if (msg.state) sysState = msg.state;
 
-    if (prev !== S.RUNNING && sysState === S.RUNNING) {
-      resetVisuals();
-    }
-    if (prev !== S.COMPLETE && sysState === S.COMPLETE) {
-      onSessionEnd(msg);
-    }
-    if (sysState === S.IDLE && msg.event === 'reset') {
-      resetVisuals();
-    }
+    if (prev !== S.RUNNING && sysState === S.RUNNING) resetVisuals();
+    if (prev !== S.COMPLETE && sysState === S.COMPLETE) onSessionEnd(msg);
+    if (sysState === S.IDLE && msg.event === 'reset') resetVisuals();
+
+    if (msg.mission_state) applyMissionMsg(msg);
+    updateStateTag();
     return;
   }
 
-  if (t === 'data')      { handleData(msg); return; }
-  if (t === 'burn_start'){ burning = true;  elForce.classList.add('burning'); forceCard.classList.add('burning'); return; }
-  if (t === 'burn_end')  { burning = false; elForce.classList.remove('burning'); forceCard.classList.remove('burning'); return; }
+  if (t === 'data'){ handleData(msg); return; }
 
-  if (t === 'overlay_visibility') {
+  if (t === 'burn_start'){
+    burning = true;
+    elForce.classList.add('burning');
+    forceCard.classList.add('burning');
+    updateStateTag(); return;
+  }
+  if (t === 'burn_end'){
+    burning = false;
+    elForce.classList.remove('burning');
+    forceCard.classList.remove('burning');
+    cooldownEnds = Date.now() + COOLDOWN * 1000;
+    updateStateTag(); return;
+  }
+
+  if (t === 'mission_start' || t === 'mission_tick' || t === 'mission_hold' ||
+      t === 'mission_resume' || t === 'mission_scrub' || t === 'mission_reset' ||
+      t === 'mission_t0'    || t === 'mission_config' || t === 'mission_blocked'){
+    applyMissionMsg(msg);
+    return;
+  }
+
+  if (t === 'overlay_visibility'){
     document.body.classList.toggle('ui-hidden', !msg.show);
   }
 }
 
-// ── WebSocket ────────────────────────────────────────
-let ws = null;
-let reconnTimer = null;
+/* ── WebSocket ──────────────────────────────── */
+let ws = null, reconnTimer = null;
 
-function connect() {
+function connect(){
   if (ws && ws.readyState <= 1) return;
   ws = new WebSocket(WS_URL);
 
   ws.onopen = () => {
     pillDot.className   = 'pill-dot live';
     pillTxt.textContent = `${WS_IP}:${WS_PORT}`;
-    if (reconnTimer) { clearTimeout(reconnTimer); reconnTimer = null; }
+    if (reconnTimer){ clearTimeout(reconnTimer); reconnTimer = null; }
   };
-  ws.onmessage = e => {
-    try { handleMsg(JSON.parse(e.data)); } catch {}
-  };
+  ws.onmessage = e => { try { handleMsg(JSON.parse(e.data)); } catch {} };
   ws.onclose = () => {
     pillDot.className   = 'pill-dot err';
     pillTxt.textContent = 'sem conexão';
-    if (!reconnTimer) reconnTimer = setTimeout(connect, 2500);
+    if (!reconnTimer) reconnTimer = setTimeout(() => { reconnTimer = null; connect(); }, 2500);
   };
   ws.onerror = () => {
     pillDot.className   = 'pill-dot err';
@@ -454,6 +801,7 @@ function connect() {
 }
 
 connect();
+updateStateTag();
 </script>
 </body>
 </html>
