@@ -347,6 +347,19 @@ void onWsEvent(WStype_t type, uint8_t* payload, size_t length) {
               String out; serializeJson(reply, out);
               wsClient.sendTXT(out);
             }
+
+          } else if (strcmp(step, "reset") == 0) {
+            // Restaura o fator de fabrica (CAL_FACTOR_DEFAULT) e persiste.
+            // ⚠ Valor de fallback, nao calibrado — a celula deve ser
+            // recalibrada depois deste reset.
+            scale.set_scale(CAL_FACTOR_DEFAULT);
+            saveCalFactor(CAL_FACTOR_DEFAULT);
+            Serial.printf("[Calib] Fator resetado para o padrao: %.2f\n", CAL_FACTOR_DEFAULT);
+            StaticJsonDocument<128> reply;
+            reply["calib_result"] = "reset_ok";
+            reply["factor"]       = CAL_FACTOR_DEFAULT;
+            String out; serializeJson(reply, out);
+            wsClient.sendTXT(out);
           }
         }
       }

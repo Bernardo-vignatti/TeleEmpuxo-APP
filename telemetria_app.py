@@ -784,6 +784,17 @@ async def handle_command(cmd: Dict):
                 await esp_websocket.send(json.dumps({"calib": "capture", "known_g": known_g}))
             except Exception as e:
                 log.warning(f"[CALIB] Falha ao enviar captura de calibração: {e}")
+    elif action == "calib_reset":
+        if esp_websocket is None:
+            msg = {"type": "calib_result", "calib_result": "error", "reason": "esp_desconectado"}
+            await broadcast(msg)
+            if gui_queue:
+                await gui_queue.put(msg)
+        else:
+            try:
+                await esp_websocket.send(json.dumps({"calib": "reset"}))
+            except Exception as e:
+                log.warning(f"[CALIB] Falha ao enviar reset de calibração: {e}")
     elif action == "plot":
         if session.samples:
             loop = asyncio.get_running_loop()
@@ -1364,7 +1375,15 @@ class TelemetriaApp(ctk.CTk):
         ctk.CTkButton(left, text="② Capturar (com peso)", font=("Courier", 11, "bold"),
                       fg_color="transparent", border_color=C_CYAN, border_width=1,
                       text_color=C_CYAN, hover_color=_dim(C_CYAN, 0.25),
-                      command=self._calib_capture).pack(fill="x", padx=16, pady=(8, 16))
+                      command=self._calib_capture).pack(fill="x", padx=16, pady=(8, 12))
+
+        sep_calib = ctk.CTkFrame(left, fg_color=C_BORDER, height=1)
+        sep_calib.pack(fill="x", padx=16, pady=(4, 12))
+
+        ctk.CTkButton(left, text="↺ Resetar fator (padrão)", font=("Courier", 11, "bold"),
+                      fg_color="transparent", border_color=C_RED2, border_width=1,
+                      text_color=C_RED2, hover_color=_dim(C_RED2, 0.25),
+                      command=self._calib_reset).pack(fill="x", padx=16, pady=(0, 16))
 
         # Coluna direita: resultado + log
         right = ctk.CTkFrame(tab, fg_color=C_PANEL2, corner_radius=8)
@@ -1416,6 +1435,23 @@ class TelemetriaApp(ctk.CTk):
             return
         self._send_cmd("calib_capture", {"known_g": known_g})
         self._calib_log_event(f"Captura enviada com peso conhecido de {known_g:.1f} g — aguarde ESP32...")
+
+    def _calib_reset(self):
+        if not self.esp_ok:
+            self._calib_log_event("⛔ ESP32 não conectado.")
+            return
+        from tkinter import messagebox
+        confirmar = messagebox.askyesno(
+            "TeleEmpuxo — resetar calibração",
+            "Isto restaura o fator de fábrica (valor de fallback NÃO calibrado).\n\n"
+            "A célula precisará ser recalibrada depois. Deseja continuar?",
+            icon="warning",
+        )
+        if not confirmar:
+            self._calib_log_event("Reset cancelado pelo operador.")
+            return
+        self._send_cmd("calib_reset")
+        self._calib_log_event("Reset do fator enviado — aguarde confirmação do ESP32.")
 
     # ── ABA MISSÃO ────────────────────────────────────────────────
     def _build_tab_mission(self):
@@ -2005,6 +2041,14 @@ class TelemetriaApp(ctk.CTk):
                 self._calib_log_event(
                     f"✓ Capturado — fator={factor:.2f} · conferência={check_g:.1f}g "
                     f"(esperado {known_g:.1f}g, erro {err_pct:+.1f}%). Fator salvo no ESP32."
+                )
+            elif result == "reset_ok":
+                factor = float(msg.get("factor", 0))
+                self.calib_factor_lbl.configure(text=f"Fator: {factor:.2f} (padrão)")
+                self.calib_check_lbl.configure(text="Conferência: —", text_color=C_TEXT)
+                self._calib_log_event(
+                    f"✓ Fator resetado para o padrão ({factor:.2f}). "
+                    f"Recalibre a célula antes de novas medições."
                 )
             elif result == "error":
                 reason = msg.get("reason", "desconhecido")
