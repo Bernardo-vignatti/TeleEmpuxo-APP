@@ -1,0 +1,5 @@
+customtkinter>=5.2
+matplotlib>=3.8
+websockets>=13
+aiohttp>=3.9
+numpy>=1.26
